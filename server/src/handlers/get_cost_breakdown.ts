@@ -1,33 +1,69 @@
 
+import { db } from '../db';
+import { devicesTable, energyConsumptionTable } from '../db/schema';
 import { type CostBreakdown } from '../schema';
+import { eq, sum, sql } from 'drizzle-orm';
 
 export const getCostBreakdown = async (): Promise<CostBreakdown> => {
-  // This is a placeholder declaration! Real code should be implemented here.
-  // The goal of this handler is providing detailed cost breakdown by device and time-of-use.
-  // Should analyze costs per device and time-based pricing for the Financials screen.
-  return {
-    device_costs: [
-      {
-        device_id: 1,
-        device_name: "Tesla Model 3 Charger",
-        device_type: "EV_CHARGER",
-        daily_cost: 7.35,
-        monthly_cost: 220.50,
-        percentage_of_total: 35.2
-      },
-      {
-        device_id: 2,
-        device_name: "Main HVAC System",
-        device_type: "HVAC",
-        daily_cost: 4.12,
-        monthly_cost: 123.60,
-        percentage_of_total: 19.8
+  try {
+    // Get device costs for the current month
+    const deviceCostsQuery = await db
+      .select({
+        device_id: devicesTable.id,
+        device_name: devicesTable.name,
+        device_type: devicesTable.type,
+        daily_cost: sql<string>`COALESCE(SUM(CASE WHEN DATE(${energyConsumptionTable.timestamp}) = CURRENT_DATE THEN ${energyConsumptionTable.cost} ELSE 0 END), 0)`,
+        monthly_cost: sql<string>`COALESCE(SUM(CASE WHEN DATE_TRUNC('month', ${energyConsumptionTable.timestamp}) = DATE_TRUNC('month', CURRENT_DATE) THEN ${energyConsumptionTable.cost} ELSE 0 END), 0)`,
+        total_monthly_cost: sql<string>`COALESCE(SUM(CASE WHEN DATE_TRUNC('month', ${energyConsumptionTable.timestamp}) = DATE_TRUNC('month', CURRENT_DATE) THEN ${energyConsumptionTable.cost} ELSE 0 END), 0)`
+      })
+      .from(devicesTable)
+      .leftJoin(energyConsumptionTable, eq(devicesTable.id, energyConsumptionTable.device_id))
+      .groupBy(devicesTable.id, devicesTable.name, devicesTable.type)
+      .execute();
+
+    // Calculate total monthly cost for percentage calculations
+    const totalMonthlyCost = deviceCostsQuery.reduce((sum, device) => 
+      sum + parseFloat(device.monthly_cost), 0
+    );
+
+    // Format device costs with percentage calculations
+    const deviceCosts = deviceCostsQuery.map(device => ({
+      device_id: device.device_id,
+      device_name: device.device_name,
+      device_type: device.device_type,
+      daily_cost: parseFloat(device.daily_cost),
+      monthly_cost: parseFloat(device.monthly_cost),
+      percentage_of_total: totalMonthlyCost > 0 
+        ? parseFloat(((parseFloat(device.monthly_cost) / totalMonthlyCost) * 100).toFixed(1))
+        : 0
+    }));
+
+    // Get time-of-use costs (assuming peak hours are 9 AM to 9 PM)
+    const timeOfUseCostsQuery = await db
+      .select({
+        peak_cost: sql<string>`COALESCE(SUM(CASE WHEN EXTRACT(HOUR FROM ${energyConsumptionTable.timestamp}) BETWEEN 9 AND 20 AND DATE_TRUNC('month', ${energyConsumptionTable.timestamp}) = DATE_TRUNC('month', CURRENT_DATE) THEN ${energyConsumptionTable.cost} ELSE 0 END), 0)`,
+        off_peak_cost: sql<string>`COALESCE(SUM(CASE WHEN (EXTRACT(HOUR FROM ${energyConsumptionTable.timestamp}) < 9 OR EXTRACT(HOUR FROM ${energyConsumptionTable.timestamp}) > 20) AND DATE_TRUNC('month', ${energyConsumptionTable.timestamp}) = DATE_TRUNC('month', CURRENT_DATE) THEN ${energyConsumptionTable.cost} ELSE 0 END), 0)`
+      })
+      .from(energyConsumptionTable)
+      .execute();
+
+    const timeOfUseData = timeOfUseCostsQuery[0];
+    const peakCost = parseFloat(timeOfUseData.peak_cost);
+    const offPeakCost = parseFloat(timeOfUseData.off_peak_cost);
+    const totalTimeOfUseCost = peakCost + offPeakCost;
+
+    return {
+      device_costs: deviceCosts,
+      time_of_use_costs: {
+        peak_hours_cost: peakCost,
+        off_peak_hours_cost: offPeakCost,
+        peak_percentage: totalTimeOfUseCost > 0 
+          ? parseFloat(((peakCost / totalTimeOfUseCost) * 100).toFixed(1))
+          : 0
       }
-    ],
-    time_of_use_costs: {
-      peak_hours_cost: 187.23,
-      off_peak_hours_cost: 108.96,
-      peak_percentage: 63.2
-    }
-  };
+    };
+  } catch (error) {
+    console.error('Cost breakdown retrieval failed:', error);
+    throw error;
+  }
 };

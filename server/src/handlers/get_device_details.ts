@@ -1,27 +1,30 @@
 
+import { db } from '../db';
+import { devicesTable } from '../db/schema';
 import { type Device } from '../schema';
+import { eq } from 'drizzle-orm';
 
 export const getDeviceDetails = async (deviceId: number): Promise<Device | null> => {
-  // This is a placeholder declaration! Real code should be implemented here.
-  // The goal of this handler is fetching detailed information for a specific device.
-  // Should return complete device information including controls and usage data.
-  if (deviceId === 1) {
+  try {
+    const results = await db.select()
+      .from(devicesTable)
+      .where(eq(devicesTable.id, deviceId))
+      .execute();
+
+    if (results.length === 0) {
+      return null;
+    }
+
+    const device = results[0];
+    
+    // Convert numeric fields back to numbers before returning
     return {
-      id: 1,
-      name: "Tesla Model 3 Charger",
-      type: "EV_CHARGER",
-      status: "CHARGING",
-      current_power: 7200,
-      daily_consumption: 24.5,
-      is_controllable: true,
-      location: "Garage",
-      manufacturer: "Tesla",
-      model: "Wall Connector",
-      firmware_version: "v2.1.3",
-      last_seen: new Date(),
-      created_at: new Date(),
-      updated_at: new Date()
+      ...device,
+      current_power: parseFloat(device.current_power),
+      daily_consumption: parseFloat(device.daily_consumption)
     };
+  } catch (error) {
+    console.error('Failed to fetch device details:', error);
+    throw error;
   }
-  return null;
 };

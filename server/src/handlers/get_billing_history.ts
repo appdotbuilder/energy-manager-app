@@ -1,35 +1,43 @@
 
+import { db } from '../db';
+import { billingPeriodsTable } from '../db/schema';
 import { type BillingHistory } from '../schema';
+import { desc } from 'drizzle-orm';
 
 export const getBillingHistory = async (limit?: number): Promise<BillingHistory> => {
-  // This is a placeholder declaration! Real code should be implemented here.
-  // The goal of this handler is fetching historical billing periods for the Financials screen.
-  // Should return past billing periods with pagination support.
-  const mockPeriods = [
-    {
-      id: 1,
-      start_date: new Date('2024-01-01'),
-      end_date: new Date('2024-01-31'),
-      total_consumption: 987.3,
-      total_cost: 296.19,
-      average_daily_cost: 9.55,
-      peak_demand: 8.2,
-      created_at: new Date()
-    },
-    {
-      id: 2,
-      start_date: new Date('2023-12-01'),
-      end_date: new Date('2023-12-31'),
-      total_consumption: 1123.7,
-      total_cost: 337.11,
-      average_daily_cost: 10.87,
-      peak_demand: 9.1,
-      created_at: new Date()
-    }
-  ];
-  
-  return {
-    billing_periods: limit ? mockPeriods.slice(0, limit) : mockPeriods,
-    total_periods: mockPeriods.length
-  };
+  try {
+    // Build base query
+    const baseQuery = db.select()
+      .from(billingPeriodsTable)
+      .orderBy(desc(billingPeriodsTable.start_date));
+
+    // Execute with or without limit
+    const periods = limit !== undefined 
+      ? await baseQuery.limit(limit).execute()
+      : await baseQuery.execute();
+
+    // Convert numeric fields back to numbers
+    const billingPeriods = periods.map(period => ({
+      ...period,
+      total_consumption: parseFloat(period.total_consumption),
+      total_cost: parseFloat(period.total_cost),
+      average_daily_cost: parseFloat(period.average_daily_cost),
+      peak_demand: parseFloat(period.peak_demand)
+    }));
+
+    // Get total count for pagination info
+    const totalCountResult = await db.select({ count: billingPeriodsTable.id })
+      .from(billingPeriodsTable)
+      .execute();
+    
+    const totalPeriods = totalCountResult.length;
+
+    return {
+      billing_periods: billingPeriods,
+      total_periods: totalPeriods
+    };
+  } catch (error) {
+    console.error('Failed to fetch billing history:', error);
+    throw error;
+  }
 };
